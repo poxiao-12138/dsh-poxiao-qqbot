@@ -17,7 +17,7 @@ import type { ImQQBotConfig, VoiceConfig } from '../config.ts';
 import type { Logger, ReplyTarget } from '../types.ts';
 import { readVoiceCredentials, type VoiceCredentials } from './credentials.ts';
 import { prepareText, synthesizeBreeze } from './breeze.ts';
-import { extractEmotionMarkers, extractHummingMarker, HUMMING_INSTRUCTIONS } from './emotion.ts';
+import { extractEmotionMarkers, extractHummingMarker, HUMMING_INSTRUCTIONS, resolveVoicePerformance, type VoiceStyleId } from './emotion.ts';
 import { polishLine } from './polish.ts';
 import { processWav, toMp3, toSilk } from './audio.ts';
 
@@ -106,7 +106,13 @@ export class VoiceService {
   }
 
   /** 合成（带重试），返回 wav Buffer */
-  private async synthesize(text: string, instructions: string, credentials: VoiceCredentials, humming: boolean): Promise<Buffer> {
+  private async synthesize(
+    text: string,
+    instructions: string,
+    credentials: VoiceCredentials,
+    humming: boolean,
+    guidanceScaleEmotion = this.config.guidanceScaleEmotion,
+  ): Promise<Buffer> {
     const attempts = Math.max(0, Math.min(5, Math.floor(this.config.retries))) + 1;
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -118,7 +124,7 @@ export class VoiceService {
           instructions,
           maxChars: this.config.maxChars,
           gracefulness: this.config.guidanceScale,
-          guidanceScaleEmotion: this.config.guidanceScaleEmotion,
+          guidanceScaleEmotion,
           // 轻哼试听可能超过普通语音的 30 秒超时。
           timeoutMs: humming ? Math.max(this.config.timeoutMs, 80000) : this.config.timeoutMs,
         });
@@ -143,24 +149,38 @@ export class VoiceService {
     let line = hummingLine.text;
     let instructions = this.config.instructions;
     let hasMarker = false;
+    let explicitStyle: VoiceStyleId | undefined;
     if (this.config.emotionMarkers || hummingLine.humming) {
       const extracted = extractEmotionMarkers(line);
       line = extracted.text;
-      hasMarker = Boolean(extracted.instructions);
-      if (hasMarker) instructions = extracted.instructions;
+      explicitStyle = extracted.style;
+      hasMarker = Boolean(extracted.instructions || explicitStyle);
+      if (extracted.instructions) {
+        instructions = extracted.instructions;
+      } else if (explicitStyle) {
+        instructions = '';
+      }
     }
     if (this.unsuitable(line)) return 'skipped';
+    let guidanceScaleEmotion = this.config.guidanceScaleEmotion;
+    let styleTag = '';
     if (hummingLine.humming) {
       instructions = HUMMING_INSTRUCTIONS;
-    } else if (this.config.polish && !checked) {
-      const polished = await polishLine(line, instructions, this.config.polishPrompt, this.config.timeoutMs);
-      if (polished !== null) {
-        line = polished.text;
-        if (polished.instructions) instructions = polished.instructions;
+    } else {
+      if (this.config.polish && !checked) {
+        const polished = await polishLine(line, instructions, this.config.polishPrompt, this.config.timeoutMs);
+        if (polished !== null) {
+          line = polished.text;
+          if (polished.instructions) instructions = polished.instructions;
+        }
+      } else if (this.config.emotionMarkers && !hasMarker) {
+        const direction = await polishLine(line, '', '', Math.min(this.config.timeoutMs, 5000), true);
+        if (direction?.instructions) instructions = direction.instructions;
       }
-    } else if (this.config.emotionMarkers && !hasMarker) {
-      const direction = await polishLine(line, '', '', Math.min(this.config.timeoutMs, 5000), true);
-      if (direction?.instructions) instructions = direction.instructions;
+      const perf = resolveVoicePerformance(instructions, explicitStyle, this.config.guidanceScaleEmotion);
+      instructions = perf.instructions;
+      guidanceScaleEmotion = perf.guidanceScaleEmotion;
+      if (perf.style) styleTag = ` style=${perf.style} gs=${guidanceScaleEmotion}`;
     }
     line = this.config.autoPunctuation ? prepareText(line) : line.trim();
     if (this.unsuitable(line)) { logVoice(`skip: unsuitable chars=${[...line].length} max=${this.config.maxChars}`); return 'skipped'; }
@@ -170,7 +190,7 @@ export class VoiceService {
 
     let files: string[] = [];
     try {
-      let wav = await this.synthesize(line, instructions, credentials, hummingLine.humming);
+      let wav = await this.synthesize(line, instructions, credentials, hummingLine.humming, guidanceScaleEmotion);
       wav = processWav(wav, {
         fadeMs: this.config.fadeMs,
         padMs: this.config.padMs,
@@ -193,7 +213,7 @@ export class VoiceService {
       const silk = await toSilk(wav);
       if (silk !== null) {
         const sent = await send(silk, 'silk');
-        if (sent.ok) { logVoice(`sent: silk ${[...line].length} chars`); return 'sent'; }
+        if (sent.ok) { logVoice(`sent: silk ${[...line].length} chars${styleTag}`); return 'sent'; }
         errors.push(`silk: ${sent.error ?? 'unknown'}`);
       } else {
         errors.push('silk: encoder unavailable');
@@ -203,20 +223,20 @@ export class VoiceService {
         const mp3 = toMp3(wav);
         if (mp3 !== null) {
           const sent = await send(mp3, 'mp3');
-          if (sent.ok) { logVoice(`sent: mp3 ${[...line].length} chars`); return 'sent'; }
+          if (sent.ok) { logVoice(`sent: mp3 ${[...line].length} chars${styleTag}`); return 'sent'; }
           errors.push(`mp3: ${sent.error ?? 'unknown'}`);
         }
       }
 
       const wavSend = await send(wav, 'wav');
-      if (wavSend.ok) { logVoice(`sent: wav ${[...line].length} chars`); return 'sent'; }
+      if (wavSend.ok) { logVoice(`sent: wav ${[...line].length} chars${styleTag}`); return 'sent'; }
       errors.push(`wav: ${wavSend.error ?? 'unknown'}`);
 
       if (this.config.outputFormat !== 'mp3') {
         const mp3 = toMp3(wav);
         if (mp3 !== null) {
           const sent = await send(mp3, 'mp3');
-          if (sent.ok) { logVoice(`sent: mp3 fallback ${[...line].length} chars`); return 'sent'; }
+          if (sent.ok) { logVoice(`sent: mp3 fallback ${[...line].length} chars${styleTag}`); return 'sent'; }
           errors.push(`mp3: ${sent.error ?? 'unknown'}`);
         }
       }

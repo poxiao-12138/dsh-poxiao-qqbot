@@ -633,3 +633,23 @@ it.each([
     expect(bot.sendMarkdown).not.toHaveBeenCalled();
   }
 });
+
+it('strips standalone voice style tags such as [[哭腔]] when delivering text', async () => {
+  const { outbound, bot } = setup();
+  const session = { header: { id: 'sess-qq' } };
+  outbound.routeSessionEvent(session, { type: 'turn/start', data: { turn: 1 } });
+  outbound.routeSessionEvent(session, {
+    type: 'user/message',
+    data: { source: { kind: 'im-qqbot', target: c2cTarget, text: 'hi' } },
+  });
+  outbound.routeSessionEvent(session, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: '[[哭腔]]\n对不起嘛……' }] } },
+  });
+  outbound.routeSessionEvent(session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(bot.sendMarkdown).toHaveBeenCalledExactlyOnceWith(
+    { scope: 'c2c', targetId: 'user1', forceProactive: true },
+    '对不起嘛……',
+  );
+});

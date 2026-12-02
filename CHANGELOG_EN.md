@@ -6,6 +6,27 @@ This file records significant dsh-qqbot updates from a product perspective, focu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.2.35] - 2026-12-03
+
+- Add a dynamic voice style router supporting `[[耳语]]` / `[[哭腔]]` / `[[迷糊]]` style tags and emotion-keyword matching to inject tuned acoustic formulas and per-utterance `guidance_scale` (`4.0`/`4.5`) on demand, while stripping standalone style tags on text fallback delivery.
+- Fix persona evolution repeatedly failing with `Invalid rule edit` when the model proposes appending a 13th rule at the 12-rule cap, treating it as `no_change` instead.
+
+## [0.2.34] - 2026-12-01
+
+- Simplify `PROACTIVE_WAKE_PROMPT` to natural casual check-ins and follow-ups on recent context instead of forcing contrived new topics.
+- Increase proactive wake default minimum quiet cooldown from 60 to 120 minutes.
+
+## [0.2.33] - 2026-12-01
+
+- Refine `PROACTIVE_WAKE_PROMPT` to stop repetitive self-monologues and stale topic rehashing, encouraging natural conversational hooks that are easy to reply to.
+
+## [0.2.32] - 2026-12-01
+
+- Fix memory organizer truncating concatenated multi-frame `.zstd` session archives after the first frame in some Node/Electron builds, and cap per-batch candidates to prevent validation failures on backlogged transcripts.
+- Fix persona evolution overwriting unrelated rules when near-duplicate updates are proposed at the 12-rule cap, redirecting updates to the matching rule and logging sanitized failure reasons.
+- Add a 60-minute minimum quiet cooldown to proactive private wake so it does not trigger shortly after an active chat.
+- Polish all 6 built-in persona templates and wizard rules to avoid choppy period-heavy phrasing and add natural punctuation pacing on emotional turns.
+
 ## [0.2.31] - 2026-11-25
 
 - Fix proactive private wake and persona evolution not triggering for new QR-bound or single-user allowlist setups (auto-claim QR owner, single-user private allowlist fallback without escalating slash-command permissions, and live owner status in settings).

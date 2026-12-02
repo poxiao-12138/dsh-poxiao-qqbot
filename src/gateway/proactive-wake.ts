@@ -24,7 +24,7 @@ declare module '@deepseek-ai/dsh-llm' {
     };
   }
 }
-export const PROACTIVE_WAKE_PROMPT = '这是一次定时主动联系，对方没有发来新消息。像闲着没事突然想起他一样，发一句自然的私聊：可以分享一个自己的小念头、吐槽一件小事、接续之前聊到一半的有趣话题，或者轻快地撒个娇。不要发“……了没”“吃饭了吗”“下班了吗”“进度怎么样”这类考勤打卡式问候。这轮不用工具，不编造发现，也不解释唤醒。';
+export const PROACTIVE_WAKE_PROMPT = '这是一次定时主动联系，对方有一阵没发消息了。像亲近的人随手发一条简短的 QQ：如果前面聊到他正在忙、赶路、不舒服或有件具体的事，就顺着自然问一句近况；否则就用大白话简单打个招呼、问一句在干嘛或随口撒个娇。自然简短，像真人随手发的，不要写文艺独白，不要强行编奇怪的新话题，也不要解释唤醒或使用工具。';
 
 export function proactiveText(text: string): string | undefined {
   const reply = text.trim().replace(/^\[\[主动联系\]\]\s*/u, '');
@@ -45,6 +45,7 @@ export class ProactiveWake {
     private readonly check: (peer: string, lastIncoming: number) => void | Promise<void>,
     private readonly random = Math.random,
     private readonly report: (event: string) => void = () => {},
+    private readonly minQuietMs = 120 * MINUTE,
   ) {}
 
   watch(peer: string, markIncoming = true): void {
@@ -69,6 +70,12 @@ export class ProactiveWake {
       const now = new Date();
       if (now.getHours() < 8) {
         this.schedule(peer, state, now.setHours(8, 0, 0, 0));
+        return;
+      }
+      if (this.minQuietMs > 0 && now.getTime() - state.lastIncoming < this.minQuietMs) {
+        const nextAt = new Date(Math.max(state.lastIncoming + this.minQuietMs, now.getTime()));
+        if (nextAt.getHours() < 8) nextAt.setHours(8, 0, 0, 0);
+        this.schedule(peer, state, nextAt.getTime());
         return;
       }
       this.schedule(peer, state);

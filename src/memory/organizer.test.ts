@@ -1,5 +1,6 @@
+import zlib from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
-import { extractTranscript, generateCandidates, scanPrivateTranscript } from './organizer.ts';
+import { decompressZstdBuffer, extractTranscript, generateCandidates, scanPrivateTranscript } from './organizer.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -59,4 +60,22 @@ it('adds an existing participant page when the summary explicitly names that per
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ choices: [{ message: { content: JSON.stringify({ candidates: [{ title: '约定', body: '爸爸说以后要先问他。', type: '约定', sourceSeqs: [1], links: [] }] }) } }] })));
   const rows = await generateCandidates([{ seq: 1, role: '对方', text: '以后先问我' }], '', ['爸爸'], 'key', ['爸爸']);
   expect(rows[0].links).toContain('爸爸');
+});
+
+it('decodes concatenated multi-frame zstd buffers even when the underlying decoder stops after the first frame', () => {
+  if (typeof zlib.zstdCompressSync !== 'function') return;
+  const f1 = zlib.zstdCompressSync(Buffer.from('{"seq":1}\n'));
+  const f2 = zlib.zstdCompressSync(Buffer.from('{"seq":2}\n'));
+  const f3 = zlib.zstdCompressSync(Buffer.from('{"seq":3}\n'));
+  const combined = Buffer.concat([f1, f2, f3]);
+
+  expect(decompressZstdBuffer(combined)).toBe('{"seq":1}\n{"seq":2}\n{"seq":3}\n');
+
+  const magic = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+  const singleFrameOnly = (chunk: Buffer): Buffer => {
+    const second = chunk.indexOf(magic, 4);
+    const firstFrame = second === -1 ? chunk : chunk.subarray(0, second);
+    return zlib.zstdDecompressSync(firstFrame);
+  };
+  expect(decompressZstdBuffer(combined, singleFrameOnly)).toBe('{"seq":1}\n{"seq":2}\n{"seq":3}\n');
 });

@@ -149,3 +149,42 @@ it('recognizes a naturally phrased lasting chat habit without treating ordinary 
   expect(log).not.toContain(request);
   expect(fs.readFileSync(cardPath, 'utf8')).toContain('- 平时用更短的句子，先说重点。');
 });
+
+it('redirects an update to the matching duplicate rule instead of overwriting an unrelated rule', async () => {
+  const card = [
+    '# 大肥鱼',
+    '',
+    '<!-- qqbot:persona-evolution:start -->',
+    '## 聊天风格微调',
+    '- 对方纠正你的事实错误时，先干脆认下并改口，不嘴硬辩解。',
+    '- 对方说要去睡觉或道晚安时，简短道别送句好话就收住，不追问。',
+    '<!-- qqbot:persona-evolution:end -->',
+    '',
+  ].join('\n');
+  fs.writeFileSync(cardPath, card);
+  update.mockImplementationOnce(() => Promise.resolve(Response.json({
+    choices: [{ message: { content: JSON.stringify({ index: 0, rule: '对方说要去睡或道晚安时，简短道别送句好话就收住，不追问、不拖话题，也不强调自己不用睡。' }) } }],
+  })));
+  evolution = new PersonaEvolution(config, logger, () => true, () => true);
+  evolution.add('owner', '请把说话方式改一下：以后道晚安别强调自己不用睡了');
+  await vi.advanceTimersByTimeAsync(5000);
+  const updated = fs.readFileSync(cardPath, 'utf8');
+  expect(updated).toContain('- 对方纠正你的事实错误时，先干脆认下并改口，不嘴硬辩解。');
+  expect(updated).toContain('- 对方说要去睡或道晚安时，简短道别送句好话就收住，不追问、不拖话题，也不强调自己不用睡。');
+  expect(updated.match(/道晚安/g)?.length).toBe(1);
+});
+
+it('treats an append proposal at the 12-rule cap as no_change instead of failing repeatedly', async () => {
+  const rules = Array.from({ length: 12 }, (_, i) => `- 规则${i + 1}。`).join('\n');
+  const card = `# 大肥鱼\n\n<!-- qqbot:persona-evolution:start -->\n## 聊天风格微调\n${rules}\n<!-- qqbot:persona-evolution:end -->\n`;
+  fs.writeFileSync(cardPath, card);
+  update.mockImplementationOnce(() => Promise.resolve(Response.json({
+    choices: [{ message: { content: JSON.stringify({ index: 12, rule: '第13条规则。' }) } }],
+  })));
+  evolution = new PersonaEvolution(config, logger, () => true, () => true);
+  evolution.add('owner', '请把说话方式改得更活泼一点');
+  await vi.advanceTimersByTimeAsync(5000);
+  const log = fs.readFileSync(path.join(paths.home, 'persona-evolution.log'), 'utf8');
+  expect(log).toContain('outcome=no_change reason=model_no_change');
+  expect(log).not.toContain('outcome=failed');
+});

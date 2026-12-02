@@ -310,7 +310,7 @@ class OutboundRouter {
       }
     }
     const withoutDirection = extractEmotionMarkers(line);
-    if (withoutDirection.instructions) line = withoutDirection.text;
+    if (withoutDirection.instructions || withoutDirection.style) line = withoutDirection.text;
     line = extractHummingMarker(line).text;
     if (!line) return;
     const delivered = await this.send(plan.target, line, tag);
