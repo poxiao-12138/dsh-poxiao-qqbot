@@ -19,7 +19,7 @@ const VOICE_STYLE_PRESETS: readonly VoiceStylePreset[] = [
   {
     id: 'crying',
     tagPattern: /\[{1,2}\s*(?:哭腔|委屈哭|抽泣)\s*\]{1,2}/g,
-    keywordPattern: /哭腔|哭音|哽咽|抽泣|吸鼻子|眼泪|掉眼泪|快哭|要哭|红着眼|委屈|可怜巴巴|求饶|求原谅|求抱抱/,
+    keywordPattern: /哭腔|哭音|哽咽|抽泣|吸鼻子|掉眼泪|含着眼泪|含泪|快哭|要哭|哭着|红着眼/,
     excludePattern: /安慰|哄(?:你|他|她|人|睡)/,
     formula: '声音微微哽咽发颤，带着明显小哭腔和鼻音吸气感，语速放慢拖着轻抖的尾音',
     guidanceScale: 4.5,

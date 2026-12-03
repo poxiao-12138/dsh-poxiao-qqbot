@@ -43,10 +43,18 @@ it('appends acoustic formula to long plot-only emotion instructions and excludes
   expect(sleepyPlotPerf.guidanceScaleEmotion).toBe(4.0);
   expect(sleepyPlotPerf.instructions).toContain('刚睡醒还没完全醒透的迷糊软糯感');
 
-  const cryingPlotPerf = resolveVoicePerformance('委屈，怕不给吃饭，小声求原谅', undefined, 3.5);
+  const cryingPlotPerf = resolveVoicePerformance('委屈得快哭了，吸鼻子求原谅', undefined, 3.5);
   expect(cryingPlotPerf.style).toBe('crying');
   expect(cryingPlotPerf.guidanceScaleEmotion).toBe(4.5);
   expect(cryingPlotPerf.instructions).toContain('声音微微哽咽发颤');
+
+  const poutyPerf = resolveVoicePerformance('眼馋又委屈，可怜巴巴撒娇', undefined, 3.5);
+  expect(poutyPerf.style).toBeUndefined();
+  expect(poutyPerf.guidanceScaleEmotion).toBe(3.5);
+
+  const laughTearsPerf = resolveVoicePerformance('笑出眼泪', undefined, 3.5);
+  expect(laughTearsPerf.style).toBeUndefined();
+  expect(laughTearsPerf.guidanceScaleEmotion).toBe(3.5);
 
   const comfortingPerf = resolveVoicePerformance('温柔安慰委屈的对方，轻声哄着', undefined, 3.5);
   expect(comfortingPerf.style).not.toBe('crying');

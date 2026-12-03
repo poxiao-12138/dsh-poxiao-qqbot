@@ -6,6 +6,18 @@ This file records significant dsh-qqbot updates from a product perspective, focu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.2.38] - 2026-12-03
+
+- Tighten `crying` voice style keyword routing by removing broad pouty/playful terms (`委屈`, `可怜巴巴`, `求饶`, `求抱抱`, bare `眼泪`) so casual teasing or food-envy lines no longer trigger false-positive crying audio.
+
+## [0.2.37] - 2026-12-03
+
+- Refine built-in persona templates: reinforce the lively daughter tone, natural parent addressing, and everyday sharing in the `DAUGHTER` template, and forbid cold deadpan period-only endings or world-weary platitudes in `HUMAN_STYLE_RULES`.
+
+## [0.2.36] - 2026-12-03
+
+- Refine `PROACTIVE_WAKE_PROMPT` to stop repeatedly asking about the same work task across consecutive wakes, encouraging casual greetings, light playfulness, or sharing small everyday moments instead.
+
 ## [0.2.35] - 2026-12-03
 
 - Add a dynamic voice style router supporting `[[耳语]]` / `[[哭腔]]` / `[[迷糊]]` style tags and emotion-keyword matching to inject tuned acoustic formulas and per-utterance `guidance_scale` (`4.0`/`4.5`) on demand, while stripping standalone style tags on text fallback delivery.
