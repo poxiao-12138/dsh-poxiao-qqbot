@@ -16,7 +16,10 @@ export declare class VoiceService {
     private readonly media;
     private cached;
     private warnedMissing;
+    private readonly peerMood;
     constructor(config: ImQQBotConfig, logger: Logger, media?: MediaSenderLike);
+    private getMood;
+    private recordMood;
     /** 该 scope 是否允许发语音（配置 + 凭证都在才允许） */
     applicable(scope: ReplyTarget['scope']): boolean;
     private credentials;

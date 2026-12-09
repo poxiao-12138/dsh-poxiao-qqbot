@@ -148,6 +148,61 @@ export function processWav(buffer: Buffer, options: AudioProcessOptions): Buffer
   return encodeWav(output, options.sampleRate, options.channels);
 }
 
+/** 拼接多段 WAV，中间插入短暂换气静音并在接缝处做极短淡入淡出 */
+export function concatWavs(
+  buffers: Buffer[],
+  options: { gapMs?: number; fadeMs?: number; sampleRate?: number; channels?: 1 | 2 } = {},
+): Buffer {
+  if (buffers.length === 0) return Buffer.alloc(0);
+  if (buffers.length === 1) return buffers[0]!;
+  const sampleRate = options.sampleRate ?? 16000;
+  const channels = options.channels ?? 1;
+  const gapMs = options.gapMs ?? 180;
+  const fadeMs = options.fadeMs ?? 20;
+  const decodedList = buffers.map((buf) => decodeWav(buf));
+  if (decodedList.some((d) => d === null)) return buffers[0]!;
+
+  const gapSamples = Math.max(0, Math.round(sampleRate * (gapMs / 1000))) * channels;
+  const fadeFrames = Math.max(0, Math.round(sampleRate * (fadeMs / 1000)));
+  const normalized: Float32Array[] = [];
+  let totalLength = 0;
+
+  for (let idx = 0; idx < decodedList.length; idx += 1) {
+    const d = decodedList[idx]!;
+    let samples = mixChannels(d.samples, d.channels, channels);
+    samples = resample(samples, channels, d.sampleRate, sampleRate);
+    // 复制一份再做淡入淡出，避免直接改写原数组
+    const seg = new Float32Array(samples);
+    const frames = Math.floor(seg.length / channels);
+    const fade = Math.min(fadeFrames, Math.floor(frames / 2));
+    if (fade > 0 && idx > 0) {
+      for (let f = 0; f < fade; f += 1) {
+        const gain = f / fade;
+        for (let ch = 0; ch < channels; ch += 1) seg[f * channels + ch] = (seg[f * channels + ch] ?? 0) * gain;
+      }
+    }
+    if (fade > 0 && idx < decodedList.length - 1) {
+      for (let f = frames - fade; f < frames; f += 1) {
+        const gain = (frames - f) / fade;
+        for (let ch = 0; ch < channels; ch += 1) seg[f * channels + ch] = (seg[f * channels + ch] ?? 0) * gain;
+      }
+    }
+    normalized.push(seg);
+    totalLength += seg.length;
+    if (idx < decodedList.length - 1) totalLength += gapSamples;
+  }
+
+  const combined = new Float32Array(totalLength);
+  let offset = 0;
+  for (let idx = 0; idx < normalized.length; idx += 1) {
+    const seg = normalized[idx]!;
+    combined.set(seg, offset);
+    offset += seg.length;
+    if (idx < normalized.length - 1) offset += gapSamples;
+  }
+  return encodeWav(combined, sampleRate, channels);
+}
+
 /** wav → QQ 语音要的 SILK（silk-wasm 编码，24kHz PCM） */
 export async function toSilk(wav: Buffer): Promise<Buffer | null> {
   const decoded = decodeWav(wav);

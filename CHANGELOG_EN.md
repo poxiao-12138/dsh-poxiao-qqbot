@@ -6,6 +6,11 @@ This file records significant dsh-qqbot updates from a product perspective, focu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.2.39] - 2026-12-09
+
+- Add smooth voice emotion transitions across turns and within utterances: first-time `crying` starts softly at `gs = 3.6`, consecutive turns ramp to `gs = 4.5`, and returning to normal speech adds a gentle `after_crying` nasal recovery cue.
+- Support mid-reply style transitions and long first-time crying utterances via parallel two-segment TTS synthesis joined by zero-dependency `concatWavs` (`180ms` breath gap + `20ms` seam fade), with automatic single-segment fallback.
+
 ## [0.2.38] - 2026-12-03
 
 - Tighten `crying` voice style keyword routing by removing broad pouty/playful terms (`委屈`, `可怜巴巴`, `求饶`, `求抱抱`, bare `眼泪`) so casual teasing or food-envy lines no longer trigger false-positive crying audio.

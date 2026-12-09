@@ -17,9 +17,9 @@ import type { ImQQBotConfig, VoiceConfig } from '../config.ts';
 import type { Logger, ReplyTarget } from '../types.ts';
 import { readVoiceCredentials, type VoiceCredentials } from './credentials.ts';
 import { prepareText, synthesizeBreeze } from './breeze.ts';
-import { extractEmotionMarkers, extractHummingMarker, HUMMING_INSTRUCTIONS, resolveVoicePerformance, type VoiceStyleId } from './emotion.ts';
+import { extractEmotionMarkers, extractHummingMarker, HUMMING_INSTRUCTIONS, planVoiceSegments, resolveVoicePerformance, type VoiceStyleContext, type VoiceStyleId } from './emotion.ts';
 import { polishLine } from './polish.ts';
-import { processWav, toMp3, toSilk } from './audio.ts';
+import { concatWavs, processWav, toMp3, toSilk } from './audio.ts';
 
 export type VoiceOutcome = 'sent' | 'skipped' | 'failed';
 
@@ -57,17 +57,35 @@ const FALLBACK_VOICE_CONFIG: VoiceConfig = {
   polish: false, polishPrompt: '', retries: 2, outputFormat: 'wav',
 };
 
+const MOOD_TTL_MS = 10 * 60_000;
+
 export class VoiceService {
   private readonly config: VoiceConfig;
   private readonly logger: Logger;
   private readonly media: MediaSenderLike | undefined;
   private cached: { at: number; credentials: VoiceCredentials | null } | null = null;
   private warnedMissing = false;
+  private readonly peerMood = new Map<string, { style?: VoiceStyleId; streak: number; at: number }>();
 
   public constructor(config: ImQQBotConfig, logger: Logger, media?: MediaSenderLike) {
     this.config = config.voice ?? FALLBACK_VOICE_CONFIG;
     this.logger = logger;
     this.media = media;
+  }
+
+  private getMood(peerKey: string): VoiceStyleContext {
+    const entry = this.peerMood.get(peerKey);
+    if (!entry || Date.now() - entry.at > MOOD_TTL_MS) {
+      this.peerMood.delete(peerKey);
+      return {};
+    }
+    return { prevStyle: entry.style, streak: entry.streak };
+  }
+
+  private recordMood(peerKey: string, style?: VoiceStyleId): void {
+    const prev = this.getMood(peerKey);
+    const streak = style && style === prev.prevStyle ? (prev.streak ?? 0) + 1 : style ? 1 : 0;
+    this.peerMood.set(peerKey, { style, streak, at: Date.now() });
   }
 
   /** 该 scope 是否允许发语音（配置 + 凭证都在才允许） */
@@ -145,6 +163,8 @@ export class VoiceService {
     if (sender === undefined) { logVoice('skip: no media sender'); return 'skipped'; }
     if (!this.applicable(target.scope)) { logVoice('skip: not applicable (disabled/no credentials/group off)'); return 'skipped'; }
 
+    const peerKey = `${target.scope}:${target.targetId}`;
+    const prevMood = this.getMood(peerKey);
     const hummingLine = extractHummingMarker(String(text ?? ''));
     let line = hummingLine.text;
     let instructions = this.config.instructions;
@@ -164,23 +184,52 @@ export class VoiceService {
     if (this.unsuitable(line)) return 'skipped';
     let guidanceScaleEmotion = this.config.guidanceScaleEmotion;
     let styleTag = '';
+    let nextStyle: VoiceStyleId | undefined;
+    let multiSegments: Array<{ text: string; instructions: string; guidanceScaleEmotion: number; style?: VoiceStyleId }> | null = null;
     if (hummingLine.humming) {
       instructions = HUMMING_INSTRUCTIONS;
     } else {
-      if (this.config.polish && !checked) {
-        const polished = await polishLine(line, instructions, this.config.polishPrompt, this.config.timeoutMs);
-        if (polished !== null) {
-          line = polished.text;
-          if (polished.instructions) instructions = polished.instructions;
+      const planned = this.config.emotionMarkers && (!this.config.polish || checked)
+        ? planVoiceSegments(hummingLine.text, {
+            defaultInstructions: this.config.instructions,
+            defaultEmotionGuidance: this.config.guidanceScaleEmotion,
+            prevStyle: prevMood.prevStyle,
+            streak: prevMood.streak,
+          })
+        : [];
+      const preparedSegments = planned.length === 2
+        ? planned.map((seg) => ({
+            ...seg,
+            text: this.config.autoPunctuation ? prepareText(seg.text) : seg.text.trim(),
+          }))
+        : [];
+      if (preparedSegments.length === 2 && preparedSegments.every((seg) => !this.unsuitable(seg.text))) {
+        multiSegments = preparedSegments;
+        const last = preparedSegments[1]!;
+        nextStyle = last.style;
+        styleTag = ` style=${last.style ?? 'default'}(${last.phase ?? 'seg'}) gs=${last.guidanceScaleEmotion} segments=2`;
+      } else {
+        if (this.config.polish && !checked) {
+          const polished = await polishLine(line, instructions, this.config.polishPrompt, this.config.timeoutMs);
+          if (polished !== null) {
+            line = polished.text;
+            if (polished.instructions) instructions = polished.instructions;
+          }
+        } else if (this.config.emotionMarkers && !hasMarker) {
+          const direction = await polishLine(line, '', '', Math.min(this.config.timeoutMs, 5000), true);
+          if (direction?.instructions) instructions = direction.instructions;
         }
-      } else if (this.config.emotionMarkers && !hasMarker) {
-        const direction = await polishLine(line, '', '', Math.min(this.config.timeoutMs, 5000), true);
-        if (direction?.instructions) instructions = direction.instructions;
+        const perf = resolveVoicePerformance(instructions, explicitStyle, this.config.guidanceScaleEmotion, prevMood);
+        instructions = perf.instructions;
+        guidanceScaleEmotion = perf.guidanceScaleEmotion;
+        nextStyle = perf.style;
+        if (perf.style) {
+          const phaseSuffix = perf.phase && perf.phase !== 'full' ? `(${perf.phase})` : '';
+          styleTag = ` style=${perf.style}${phaseSuffix} gs=${guidanceScaleEmotion}`;
+        } else if (perf.phase === 'after_crying') {
+          styleTag = ` transition=after_crying gs=${guidanceScaleEmotion}`;
+        }
       }
-      const perf = resolveVoicePerformance(instructions, explicitStyle, this.config.guidanceScaleEmotion);
-      instructions = perf.instructions;
-      guidanceScaleEmotion = perf.guidanceScaleEmotion;
-      if (perf.style) styleTag = ` style=${perf.style} gs=${guidanceScaleEmotion}`;
     }
     line = this.config.autoPunctuation ? prepareText(line) : line.trim();
     if (this.unsuitable(line)) { logVoice(`skip: unsuitable chars=${[...line].length} max=${this.config.maxChars}`); return 'skipped'; }
@@ -190,7 +239,21 @@ export class VoiceService {
 
     let files: string[] = [];
     try {
-      let wav = await this.synthesize(line, instructions, credentials, hummingLine.humming, guidanceScaleEmotion);
+      let wav: Buffer | null = null;
+      if (multiSegments) {
+        try {
+          const segWavs = await Promise.all(
+            multiSegments.map((seg) => this.synthesize(seg.text, seg.instructions, credentials, false, seg.guidanceScaleEmotion)),
+          );
+          wav = concatWavs(segWavs, { sampleRate: this.config.sampleRate, channels: this.config.channels });
+        } catch (segErr) {
+          logVoice(`multi-segment fallback: ${segErr instanceof Error ? segErr.message : String(segErr)}`);
+          styleTag = `${styleTag} fallback=single`;
+        }
+      }
+      if (wav === null) {
+        wav = await this.synthesize(line, instructions, credentials, hummingLine.humming, guidanceScaleEmotion);
+      }
       wav = processWav(wav, {
         fadeMs: this.config.fadeMs,
         padMs: this.config.padMs,
@@ -213,7 +276,7 @@ export class VoiceService {
       const silk = await toSilk(wav);
       if (silk !== null) {
         const sent = await send(silk, 'silk');
-        if (sent.ok) { logVoice(`sent: silk ${[...line].length} chars${styleTag}`); return 'sent'; }
+        if (sent.ok) { this.recordMood(peerKey, nextStyle); logVoice(`sent: silk ${[...line].length} chars${styleTag}`); return 'sent'; }
         errors.push(`silk: ${sent.error ?? 'unknown'}`);
       } else {
         errors.push('silk: encoder unavailable');
@@ -223,20 +286,20 @@ export class VoiceService {
         const mp3 = toMp3(wav);
         if (mp3 !== null) {
           const sent = await send(mp3, 'mp3');
-          if (sent.ok) { logVoice(`sent: mp3 ${[...line].length} chars${styleTag}`); return 'sent'; }
+          if (sent.ok) { this.recordMood(peerKey, nextStyle); logVoice(`sent: mp3 ${[...line].length} chars${styleTag}`); return 'sent'; }
           errors.push(`mp3: ${sent.error ?? 'unknown'}`);
         }
       }
 
       const wavSend = await send(wav, 'wav');
-      if (wavSend.ok) { logVoice(`sent: wav ${[...line].length} chars${styleTag}`); return 'sent'; }
+      if (wavSend.ok) { this.recordMood(peerKey, nextStyle); logVoice(`sent: wav ${[...line].length} chars${styleTag}`); return 'sent'; }
       errors.push(`wav: ${wavSend.error ?? 'unknown'}`);
 
       if (this.config.outputFormat !== 'mp3') {
         const mp3 = toMp3(wav);
         if (mp3 !== null) {
           const sent = await send(mp3, 'mp3');
-          if (sent.ok) { logVoice(`sent: mp3 fallback ${[...line].length} chars${styleTag}`); return 'sent'; }
+          if (sent.ok) { this.recordMood(peerKey, nextStyle); logVoice(`sent: mp3 fallback ${[...line].length} chars${styleTag}`); return 'sent'; }
           errors.push(`mp3: ${sent.error ?? 'unknown'}`);
         }
       }

@@ -22,6 +22,13 @@ export declare function decodeWav(buffer: Buffer): DecodedWav | null;
 export declare function encodeWav(samples: Float32Array, sampleRate: number, channels: number): Buffer;
 /** 处理失败时返回原 buffer（保底可发） */
 export declare function processWav(buffer: Buffer, options: AudioProcessOptions): Buffer;
+/** 拼接多段 WAV，中间插入短暂换气静音并在接缝处做极短淡入淡出 */
+export declare function concatWavs(buffers: Buffer[], options?: {
+    gapMs?: number;
+    fadeMs?: number;
+    sampleRate?: number;
+    channels?: 1 | 2;
+}): Buffer;
 /** wav → QQ 语音要的 SILK（silk-wasm 编码，24kHz PCM） */
 export declare function toSilk(wav: Buffer): Promise<Buffer | null>;
 /** wav → mp3（需要 ffmpeg；失败返回 null，由调用方回落 wav） */
